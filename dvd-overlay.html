@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DVD Bounce Twitch Overlay</title>
+<style>
+    * { box-sizing: border-box; }
+    html, body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: transparent;
+    }
+    canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+    }
+</style>
+</head>
+<body>
+<canvas id="overlay"></canvas>
+
+<script>
+(() => {
+    "use strict";
+
+    const params = new URLSearchParams(window.location.search);
+
+    const config = {
+        image: params.get("image") || "dvd.png",
+        size: numberParam("size", 20),       // Image width as % of overlay width.
+        speed: numberParam("speed", 240),    // Horizontal speed in logical pixels/second.
+        width: numberParam("width", 1920),   // Logical overlay width.
+        height: numberParam("height", 1080), // Logical overlay height.
+        x: numberParam("x", 10),             // Initial X position as % of overlay width.
+        y: numberParam("y", 10),             // Initial Y position as % of overlay height.
+        tint: params.get("tint") || "cycle", // "cycle", "none", or any CSS color.
+        opacity: clamp(numberParam("opacity", 1), 0, 1),
+        verticalRatio: Math.max(0, numberParam("verticalRatio", 0.75))
+    };
+
+    const colors = [
+        "#ffffff", "#ff4040", "#40ff70", "#4080ff",
+        "#ffff40", "#ff40ff", "#40ffff", "#ff9030"
+    ];
+
+    const canvas = document.getElementById("overlay");
+    const ctx = canvas.getContext("2d", { alpha: true });
+    const image = new Image();
+
+    let imageReady = false;
+    let x = 0;
+    let y = 0;
+    let vx = Math.abs(config.speed);
+    let vy = Math.abs(config.speed * config.verticalRatio);
+    let colorIndex = 0;
+    let lastTime = 0;
+    let logicalWidth = Math.max(1, config.width);
+    let logicalHeight = Math.max(1, config.height);
+
+    function numberParam(name, fallback) {
+        const value = Number(params.get(name));
+        return params.has(name) && Number.isFinite(value) ? value : fallback;
+    }
+
+    function clamp(value, min, max) {
+        return Math.min(max, Math.max(min, value));
+    }
+
+    function resizeCanvas() {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+
+        canvas.width = Math.max(1, Math.round(rect.width * dpr));
+        canvas.height = Math.max(1, Math.round(rect.height * dpr));
+
+        ctx.setTransform(
+            canvas.width / logicalWidth, 0,
+            0, canvas.height / logicalHeight, 0, 0
+        );
+    }
+
+    function getImageSize() {
+        const width = logicalWidth * clamp(config.size, 1, 100) / 100;
+        const ratio = image.naturalWidth / image.naturalHeight;
+        return { width, height: width / ratio };
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+        if (!imageReady) return;
+
+        const dimensions = getImageSize();
+        ctx.save();
+        ctx.globalAlpha = config.opacity;
+
+        if (config.tint === "none") {
+            ctx.drawImage(image, x, y, dimensions.width, dimensions.height);
+        } else {
+            const color = config.tint === "cycle"
+                ? colors[colorIndex]
+                : config.tint;
+
+            const tintedCanvas = document.createElement("canvas");
+            tintedCanvas.width = image.naturalWidth;
+            tintedCanvas.height = image.naturalHeight;
+            const tintedContext = tintedCanvas.getContext("2d");
+            tintedContext.drawImage(image, 0, 0);
+            tintedContext.globalCompositeOperation = "source-in";
+            tintedContext.fillStyle = color;
+            tintedContext.fillRect(0, 0, tintedCanvas.width, tintedCanvas.height);
+
+            ctx.drawImage(tintedCanvas, x, y, dimensions.width, dimensions.height);
+        }
+
+        ctx.restore();
+    }
+
+    function update(deltaSeconds) {
+        if (!imageReady) return;
+
+        const dimensions = getImageSize();
+        const maxX = Math.max(0, logicalWidth - dimensions.width);
+        const maxY = Math.max(0, logicalHeight - dimensions.height);
+
+        x += vx * deltaSeconds;
+        y += vy * deltaSeconds;
+
+        let bounced = false;
+
+        if (x <= 0) {
+            x = 0;
+            vx = Math.abs(vx);
+            bounced = true;
+        } else if (x >= maxX) {
+            x = maxX;
+            vx = -Math.abs(vx);
+            bounced = true;
+        }
+
+        if (y <= 0) {
+            y = 0;
+            vy = Math.abs(vy);
+            bounced = true;
+        } else if (y >= maxY) {
+            y = maxY;
+            vy = -Math.abs(vy);
+            bounced = true;
+        }
+
+        if (bounced && config.tint === "cycle") {
+            colorIndex = (colorIndex + 1) % colors.length;
+        }
+    }
+
+    function animate(time) {
+        const delta = lastTime ? Math.min((time - lastTime) / 1000, 0.05) : 0;
+        lastTime = time;
+        update(delta);
+        draw();
+        requestAnimationFrame(animate);
+    }
+
+    image.onload = () => {
+        imageReady = true;
+        const dimensions = getImageSize();
+        x = clamp(config.x, 0, 100) / 100 * logicalWidth;
+        y = clamp(config.y, 0, 100) / 100 * logicalHeight;
+        x = Math.min(x, Math.max(0, logicalWidth - dimensions.width));
+        y = Math.min(y, Math.max(0, logicalHeight - dimensions.height));
+    };
+
+    image.onerror = () => {
+        console.error("Could not load overlay image:", config.image);
+    };
+
+    image.src = new URL(config.image, document.baseURI).href;
+
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+    requestAnimationFrame(animate);
+})();
+</script>
+</body>
+</html>
